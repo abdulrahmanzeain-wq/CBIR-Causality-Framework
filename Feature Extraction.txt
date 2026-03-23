@@ -1,0 +1,207 @@
+import torch
+import torch.nn as nn
+import torchvision.models as models
+
+
+class MultiResBlock(nn.Module):
+    def __init__(self, in_channels):
+        super().__init__()
+
+        self.conv3 = nn.Conv2d(in_channels, 64, kernel_size=3, padding=1)
+        self.conv5 = nn.Conv2d(in_channels, 64, kernel_size=5, padding=2)
+        self.conv7 = nn.Conv2d(in_channels, 64, kernel_size=7, padding=3)
+
+        self.relu = nn.ReLU()
+
+    def forward(self, x):
+        c3 = self.conv3(x)
+        c5 = self.conv5(x)
+        c7 = self.conv7(x)
+
+        out = torch.cat([c3, c5, c7], dim=1)
+        return self.relu(out) 
+
+
+
+class MultiResResNet50(nn.Module):
+    def __init__(self):
+        super().__init__()
+
+        base = models.resnet50(pretrained=True)
+
+        self.initial = nn.Sequential(
+            base.conv1,
+            base.bn1,
+            base.relu,
+            base.maxpool
+        )
+
+        self.multi_block = MultiResBlock(64)
+
+        self.layer1 = base.layer1
+        self.layer2 = base.layer2
+        self.layer3 = base.layer3
+        self.layer4 = base.layer4
+
+        self.pool = nn.AdaptiveAvgPool2d((1,1))
+
+    def forward(self, x):
+        x = self.initial(x)
+        x = self.multi_block(x)
+
+        x = self.layer1(x)
+        x = self.layer2(x)
+        x = self.layer3(x)
+        x = self.layer4(x)
+
+        x = self.pool(x)
+        x = torch.flatten(x, 1)
+
+        return x  # f ∈ R^2048
+
+
+class CausalVAE(nn.Module):
+    def __init__(self, input_dim=2048, latent_dim=256):
+        super().__init__()
+
+        # Encoder
+        self.fc1 = nn.Linear(input_dim, 512)
+        self.fc2 = nn.Linear(512, 256)
+
+        self.mu = nn.Linear(256, latent_dim)
+        self.logvar = nn.Linear(256, latent_dim)
+
+        # Decoder
+        self.fc3 = nn.Linear(latent_dim, 256)
+        self.fc4 = nn.Linear(256, 512)
+        self.fc5 = nn.Linear(512, input_dim)
+
+        self.relu = nn.ReLU()
+
+    def encode(self, x):
+        h = self.relu(self.fc1(x))
+        h = self.relu(self.fc2(h))
+        return self.mu(h), self.logvar(h)
+
+    def reparameterize(self, mu, logvar):
+        std = torch.exp(0.5 * logvar)
+        eps = torch.randn_like(std)
+        return mu + eps * std
+
+    def decode(self, z):
+        h = self.relu(self.fc3(z))
+        h = self.relu(self.fc4(h))
+        return self.fc5(h)
+
+    def forward(self, x):
+        mu, logvar = self.encode(x)
+        z = self.reparameterize(mu, logvar)
+        x_hat = self.decode(z)
+        return x_hat, mu, logvar  
+
+
+
+def vae_loss(x, x_hat, mu, logvar):
+    recon_loss = nn.functional.mse_loss(x_hat, x)
+
+    kl_loss = -0.5 * torch.sum(1 + logvar - mu.pow(2) - logvar.exp())
+
+    return recon_loss + kl_loss
+
+
+import random
+
+def fitness_function(x):
+    return np.sum(x**2)
+
+
+def fast_osprey_optimization(num_agents=10, dim=20, max_iter=100):
+
+    lb, ub = -10, 10
+
+    # Initialize population
+    X = np.random.uniform(lb, ub, (num_agents, dim))
+    fitness = np.array([fitness_function(x) for x in X])
+
+    best_idx = np.argmin(fitness)
+    X_best = X[best_idx].copy()
+    F_best = fitness[best_idx]
+
+    beta_max, beta_min = 0.5, 0.01
+
+    for t in range(max_iter):
+
+        beta = beta_max - (t / max_iter) * (beta_max - beta_min)
+
+        for i in range(num_agents):
+
+            # -------- Exploration --------
+            rand = np.random.rand()
+            I = random.choice([1, 2])
+
+            X_new = X[i] + rand * (X_best - I * X[i])
+            X_new = np.clip(X_new, lb, ub)
+
+            f_new = fitness_function(X_new)
+
+            if f_new < fitness[i] or np.random.rand() < beta:
+                X[i] = X_new
+                fitness[i] = f_new
+
+            # -------- Exploitation --------
+            X_new = X[i] + np.random.rand() * (ub - lb) * (t+1)/max_iter
+            X_new = np.clip(X_new, lb, ub)
+
+            f_new = fitness_function(X_new)
+
+            if f_new < fitness[i] or np.random.rand() < beta:
+                X[i] = X_new
+                fitness[i] = f_new
+
+        # Update global best
+        best_idx = np.argmin(fitness)
+        if fitness[best_idx] < F_best:
+            F_best = fitness[best_idx]
+            X_best = X[best_idx].copy()
+
+    return X_best, F_best
+
+
+class NACN(nn.Module):
+    def __init__(self, input_dim, num_classes):
+        super().__init__()
+
+        self.projection = nn.Linear(input_dim, 256)
+
+        self.attention = nn.Linear(256, 256)
+
+        self.dynamic_fc = nn.Linear(256, 128)
+
+        self.batch_norm = nn.BatchNorm1d(128)
+
+        self.classifier = nn.Linear(128, num_classes)
+
+        self.relu = nn.ReLU()
+
+    def forward(self, x):
+
+        # Feature alignment
+        z = self.projection(x)
+
+        # Self-attention
+        a = self.attention(z)
+
+        # Dynamic FC
+        h = self.relu(self.dynamic_fc(a))
+
+        # Adaptive pooling (mean)
+        p = torch.mean(h, dim=1)
+
+        # Batch norm
+        p = self.batch_norm(p)
+
+        # Classification
+        out = self.classifier(p)
+
+        return torch.softmax(out, dim=1)
+

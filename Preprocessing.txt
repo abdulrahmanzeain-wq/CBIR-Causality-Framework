@@ -1,0 +1,61 @@
+import cv2
+import numpy as np
+
+# -------------------------------
+# Step 1: Image Resizing
+# -------------------------------
+def resize_image(image, size=(224, 224)):
+    return cv2.resize(image, size, interpolation=cv2.INTER_LINEAR)
+
+
+# -------------------------------
+# Step 2: Noise Reduction (Gaussian Filter)
+# -------------------------------
+def gaussian_noise_reduction(image, kernel_size=(5,5), sigma=1):
+    return cv2.GaussianBlur(image, kernel_size, sigma)
+
+
+# -------------------------------
+# Step 3: CLAHE (Contrast Enhancement)
+# -------------------------------
+def apply_clahe(image):
+    lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
+    l, a, b = cv2.split(lab)
+
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8,8))
+    cl = clahe.apply(l)
+
+    merged = cv2.merge((cl, a, b))
+    return cv2.cvtColor(merged, cv2.COLOR_LAB2BGR)
+
+
+# -------------------------------
+# Step 4: Standardization
+# -------------------------------
+def standardize_image(image):
+    image = image.astype(np.float32)
+    mean = np.mean(image)
+    std = np.std(image) + 1e-8
+    return (image - mean) / std
+
+
+# -------------------------------
+# Step 5: Normalization
+# -------------------------------
+def normalize_image(image):
+    return image / 255.0
+
+
+# -------------------------------
+# Full Preprocessing Pipeline
+# -------------------------------
+def preprocess_image(path):
+    img = cv2.imread(path)
+
+    img = resize_image(img)
+    img = gaussian_noise_reduction(img)
+    img = apply_clahe(img)
+    img = standardize_image(img)
+    img = normalize_image(img)
+
+    return img

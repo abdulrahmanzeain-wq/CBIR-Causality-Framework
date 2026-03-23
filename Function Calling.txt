@@ -1,0 +1,20 @@
+# 1. Preprocess Image
+img = preprocess_image("sample.jpg")
+
+# 2. Convert to tensor
+img_tensor = torch.tensor(img).permute(2,0,1).unsqueeze(0).float()
+
+# 3. Feature Extraction
+resnet = MultiResResNet50()
+features = resnet(img_tensor)
+
+# 4. Causal VAE
+vae = CausalVAE()
+x_hat, mu, logvar = vae(features)
+
+# 5. Feature Selection (FOOA)
+best_features, score = fast_osprey_optimization()
+
+# 6. Classification
+classifier = NACN(input_dim=256, num_classes=10)
+output = classifier(mu)
